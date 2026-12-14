@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Night tap log</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Night tap">
+<meta name="theme-color" content="#0f0809">
+<meta name="robots" content="noindex">
+<meta name="x-search" content="A dark, one-tap night log for a sleep diary. Tap when you go to sleep, whenever you are awake in the night and when you get up; a waking is assumed over ten minutes after the last tap, and the morning review turns the taps into diary entries and saves them to a spreadsheet. Dim red-on-black screen with very large buttons and no clock, like a bedside sleep tracker.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f0809;--panel:#1d0f11;--line:#3a1d20;--ink:#c99490;--dim:#8a5d5a;--acc:#e0584d;--accink:#1a0607}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top,0) max(16px,env(safe-area-inset-right,0)) env(safe-area-inset-bottom,0) max(16px,env(safe-area-inset-left,0))}
+h1{font-size:22px;font-weight:800;margin:0;letter-spacing:.01em}
+h2{font-size:20px;margin:0 0 6px}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:18px;min-height:48px;padding:10px 16px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;width:100%;min-height:46px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+main{max-width:520px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;gap:18px;padding-block:20px 28px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+header button{min-height:44px;font-size:15px;color:var(--dim)}
+#night{flex:1;display:flex;flex-direction:column;justify-content:center;gap:16px}
+#status{text-align:center;color:var(--dim);font-size:16px;min-height:24px}
+.big{min-height:42vh;border-radius:36px;font-size:30px;font-weight:800;background:radial-gradient(circle at 50% 40%,#3b1416,#1b0b0d 70%);border:2px solid #5a2326;color:#f0a39b}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.row button{min-height:72px;font-size:18px;font-weight:600}
+.acc{background:var(--acc);color:var(--accink);border-color:var(--acc);font-weight:800}
+.big[data-k=in]{background:radial-gradient(circle at 50% 40%,#2c1a10,#150c08 70%);border-color:#5a3a22;color:#e8b48a}
+#toast{text-align:center;font-weight:600;color:#f0a39b;opacity:0;transition:opacity .4s;min-height:24px}
+#toast.on{opacity:1}
+.small{background:none;border:0;color:var(--dim);font-size:15px;text-decoration:underline;min-height:44px}
+#outBtn.nudge{border-color:#6b3a2c;color:#e8b48a}
+#night,header{transition:opacity 1.2s}
+body.dim header{opacity:.08}
+body.dim #night>*{opacity:.18}
+body.dim #night>#main{opacity:.45}
+</style>
+<main id="app">
+<header><h1>Night tap log</h1><button id="toReview" type="button">Morning review</button></header>
+
+<section id="night">
+  <p id="status">Loading…</p>
+  <button id="main" class="big" type="button" hidden></button>
+  <div class="row" id="extras" hidden>
+    <button id="bath" type="button">Bathroom trip</button>
+    <button id="up" type="button">Up for the day</button>
+  </div>
+  <button id="outBtn" type="button" hidden>Getting up for a while</button>
+  <p id="toast" aria-live="polite"></p>
+  <button id="forgot" class="small" type="button" hidden>Awake, but forgot to tap at bedtime</button>
+  <button id="undo" class="small" type="button" hidden>Undo last tap</button>
+</section>
+
+<style>
+#review{display:flex;flex-direction:column;gap:14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--dim)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{min-height:44px;padding:8px 14px}
+.chips button[aria-pressed=true]{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.hint{font-size:14px;color:var(--dim);margin:0}
+#msg{font-size:15px;margin:0}
+#copybox{white-space:pre-wrap;font-size:14px;background:#000;border-radius:12px;padding:12px;margin:0}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+li{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:8px}
+li span{color:var(--dim);font-size:15px}
+</style>
+<section id="review" hidden>
+  <div class="card" id="form" hidden>
+    <h2 id="rtitle"></h2>
+    <p class="hint">Filled in from your taps. Adjust anything that looks off, then save.</p>
+    <div class="grid">
+      <label>Into bed<input id="f_bed" type="time"></label>
+      <label>Woke for good<input id="f_wake" type="time"></label>
+      <label>Out of bed<input id="f_up" type="time"></label>
+      <label>Bathroom trips<input id="f_bath" type="number" min="0" inputmode="numeric"></label>
+      <label>Minutes awake in the night<input id="f_awake" type="number" min="0" inputmode="numeric"></label>
+      <label>Last caffeine<input id="f_caf" type="time"></label>
+    </div>
+    <p class="hint">Each waking counts as 10 minutes after your last tap, or until you got back in bed if you got up. If it felt longer or shorter, change it. And if you lay awake before getting up without tapping, set "Woke for good" to when you really woke.</p>
+    <div><p class="hint">Roughly how long to fall asleep at first?</p>
+      <div class="chips" id="lat"></div></div>
+    <label>Notes<input id="f_notes" type="text" maxlength="300"></label>
+    <button id="save" class="acc" type="button">Show diary row</button>
+    <p id="msg" aria-live="polite"></p>
+    <pre id="copybox" hidden></pre>
+    <button id="copy" type="button" hidden>Copy</button>
+  </div>
+  <div class="card">
+    <h2>Recent nights</h2>
+    <ul id="list"></ul>
+    <p class="hint" id="empty">No nights logged yet. Tap "Going to sleep" tonight to start.</p>
+  </div>
+  <button id="back" type="button">Back to night mode</button>
+</section>
+</main>
+
+<script>
+{
+const SHEET="dc141304-e2f0-45dd-b75c-045bcdbd7dda", NODE="c7971658-2b2d", START="2026-12-14", LAST_ROW=57;
+const WIN=10*6e4;           // a waking is assumed over 10 minutes after the last tap
+const NUDGE=20*6e4;         // after ~20 minutes of taps, gently suggest getting up
+const $=id=>document.getElementById(id);
+let db=null, N=[], cur=null, sel=null, lat=15, confirmOverwrite=false;
+
+const pad=n=>String(n).padStart(2,"0");
+const dstr=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const pdate=s=>{const[y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d)};
+const hm=t=>{const d=new Date(t);return pad(d.getHours())+":"+pad(d.getMinutes())};
+const to12=v=>{if(!v)return null;let[h,m]=v.split(":").map(Number);const ap=h>=12?"PM":"AM";h=h%12||12;return h+":"+pad(m)+" "+ap};
+const nice=s=>pdate(s).toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
+const nightOf=t=>{const d=new Date(t);if(d.getHours()<12)d.setDate(d.getDate()-1);return dstr(d)};
+
+// storage: db when available, this browser otherwise
+const LS="nightTapNights";
+const lsGet=()=>{try{return JSON.parse(localStorage.getItem(LS)||"[]")}catch{return[]}};
+const lsPut=a=>{try{localStorage.setItem(LS,JSON.stringify(a))}catch{}};
+async function loadAll(){
+  if(db){const s=await db.collection("nights").orderBy("night","desc").limit(21).get();return s.docs.map(d=>({...d.data(),ev:[...(d.data().ev||[])]}))}
+  return lsGet().sort((a,b)=>a.night<b.night?1:-1);
+}
+async function put(n){
+  if(db){await db.doc("nights/"+n.night).set(n);return}
+  const a=lsGet().filter(x=>x.night!==n.night);a.push(n);lsPut(a);
+}
+async function del(n){
+  if(db){await db.doc("nights/"+n.night).delete();return}
+  lsPut(lsGet().filter(x=>x.night!==n.night));
+}
+
+// Walk the taps. Each wake/bath/in tap means "awake right now"; a waking
+// stays open until 10 min after its last tap, or while out of bed.
+function walk(n,now){
+  const ev=[...n.ev].sort((a,b)=>a.t-b.t);
+  let bed=null,up=null,ep=null,awake=0,wokeFG=null,baths=n.bath||0;
+  const open=(e,t)=>ep&&(ep.out||t<=ep.last+WIN);
+  const close=t=>{if(ep){awake+=Math.max(0,(t??(ep.last+WIN))-ep.start);ep=null}};
+  for(const e of ev){
+    if(e.k==="bed"){if(bed==null)bed=e.t;continue}
+    if(e.k==="up"){up=e.t;if(open(ep,e.t)){wokeFG=ep.start;ep=null}else{close();wokeFG=e.t}continue}
+    if(e.k==="back"){close(e.t);continue}                       // older taps
+    if(e.k==="bath")baths++;
+    if(open(ep,e.t))ep.last=e.t;else{close();ep={start:e.t,last:e.t,out:false}}
+    if(e.k==="out")ep.out=true;
+    if(e.k==="in")ep.out=false;
+  }
+  const state=up?"done":!ep?"asleep":ep.out?"out":(now<=ep.last+WIN?"awake":"asleep");
+  if(!up&&ep&&state==="asleep")close();
+  return{bed,up,awake:Math.round(awake/6e4),wokeFG,baths,state,ep,last:ev.length?ev[ev.length-1]:null};
+}
+
+// a night stays open until it's finished or 2 pm the next day
+function findCurrent(){
+  const now=Date.now();
+  return N.find(x=>x.ev.length&&!x.closed&&!x.ev.some(e=>e.k==="up")&&now<pdate(x.night).getTime()+38*36e5)||null;
+}
+
+function toast(t){const el=$("toast");el.textContent=t;el.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(()=>el.classList.remove("on"),2200)}
+function buzz(){try{navigator.vibrate&&navigator.vibrate(25)}catch{}}
+
+// dim everything a few seconds after the last touch; a touch on the
+// big button still logs straight away, it never needs a wake-up tap
+let dimT;
+function undim(){document.body.classList.remove("dim");clearTimeout(dimT);if(!$("night").hidden)dimT=setTimeout(()=>document.body.classList.add("dim"),6000)}
+document.addEventListener("pointerdown",undim,{capture:true});
+
+function renderNight(){
+  cur=findCurrent();
+  const m=$("main"),st=$("status");
+  m.hidden=false;
+  if(!cur){
+    m.textContent="Going to sleep";m.dataset.k="bed";
+    $("extras").hidden=true;$("outBtn").hidden=true;$("undo").hidden=true;$("forgot").hidden=false;
+    const done=N.find(x=>(x.ev.some(e=>e.k==="up")||x.closed)&&!x.saved);
+    st.textContent=done?"Last night is ready for your morning review.":"Tap when you turn the lights out.";
+    return;
+  }
+  const w=walk(cur,Date.now());
+  $("forgot").hidden=true;$("undo").hidden=false;$("extras").hidden=false;$("outBtn").hidden=false;
+  $("outBtn").classList.remove("nudge");
+  if(w.state==="out"){
+    m.textContent="Back in bed";m.dataset.k="in";$("outBtn").hidden=true;
+    st.textContent="Somewhere dim and quiet. Tap when you're back in bed and sleepy.";
+  }else if(w.state==="awake"){
+    m.textContent="I'm awake";m.dataset.k="wake";
+    if(w.ep.last-w.ep.start>=NUDGE){
+      st.textContent="Still restless? It's fine to get up and do something calm in dim light, then come back when you're sleepy.";
+      $("outBtn").classList.add("nudge");
+    }else st.textContent="Got it. Rest easy. Only tap again if you're still awake later.";
+  }else{
+    m.textContent="I'm awake";m.dataset.k="wake";
+    st.textContent="Tap if you wake. No need to check the time.";
+  }
+}
+
+const DUP=30e3; // a second tap of the same button within 30 s is a double tap
+async function tap(k){
+  const t=Date.now();buzz();
+  try{
+    if(k==="bed"||(k==="wake"&&!cur)){
+      const night=nightOf(t);
+      let n=N.find(x=>x.night===night);
+      if(n&&(n.ev.some(e=>e.k==="up")||n.closed)){toast("That night is already finished");return}
+      if(!n){n={night,ev:[],bath:0,saved:false};N.unshift(n)}
+      n.ev.push({k,t});await put(n);
+      toast(k==="bed"?"Sleep well":"Got it. Add your bedtime in the morning review");
+    }else if(cur){
+      const last=cur.ev[cur.ev.length-1];
+      if(last&&last.k===k&&t-last.t<DUP&&k!=="up"){toast("Already noted");return}
+      cur.ev.push({k,t});await put(cur);
+      toast({wake:"Noted. Rest easy",bath:"Bathroom trip noted",out:"Okay. Take your time",in:"Welcome back. Rest easy",up:"Good morning"}[k]);
+      if(k==="up"){const n=cur;renderNight();openReview(n.night);return}
+    }
+  }catch(e){toast("Couldn't save that tap, try again")}
+  renderNight();
+}
+
+$("main").onclick=()=>tap($("main").dataset.k);
+$("up").onclick=()=>tap("up");
+$("bath").onclick=()=>tap("bath");
+$("outBtn").onclick=()=>tap("out");
+$("forgot").onclick=()=>tap("wake");
+$("undo").onclick=async()=>{
+  if(!cur)return;const e=cur.ev.pop();
+  try{if(!cur.ev.length){N=N.filter(x=>x!==cur);await del(cur)}else await put(cur);toast("Undone")}catch{cur.ev.push(e);toast("Couldn't undo")}
+  renderNight();
+};
+setInterval(()=>{if(!$("night").hidden)renderNight()},30e3);
+
+// morning review
+function derive(n){
+  const w=walk(n,Date.now());
+  return{bed:w.bed?hm(w.bed):"",wake:w.wokeFG?hm(w.wokeFG):"",up:w.up?hm(w.up):"",awake:w.awake,bath:w.baths};
+}
+
+const LATS=[5,15,30,45,60];
+function renderLat(){$("lat").innerHTML=LATS.map(v=>`<button type="button" data-v="${v}" aria-pressed="${v===lat}">${v===60?"60+":v} min</button>`).join("")}
+$("lat").onclick=e=>{const b=e.target.closest("button");if(!b)return;lat=+b.dataset.v;renderLat()};
+
+function openReview(night){
+  document.body.classList.remove("dim");clearTimeout(dimT);
+  $("night").hidden=true;$("review").hidden=false;$("toReview").hidden=true;
+  renderList();
+  const fin=x=>x.ev.some(e=>e.k==="up")||x.closed;
+  const n=night?N.find(x=>x.night===night):N.find(x=>x.ev.length&&!x.saved&&x!==findCurrent())||N.find(x=>!x.saved&&x.ev.length)||N.find(fin);
+  sel=n||null;$("form").hidden=!sel;
+  if(!sel)return;
+  const r=sel.review||derive(sel);
+  $("rtitle").textContent="Night of "+nice(sel.night);
+  $("f_bed").value=r.bed||"";$("f_wake").value=r.wake||"";$("f_up").value=r.up||"";
+  $("f_awake").value=r.awake??0;$("f_bath").value=r.bath??0;$("f_caf").value=r.caf||"";$("f_notes").value=r.notes||"";
+  lat=r.lat??15;renderLat();
+  const miss=[!r.bed&&"bedtime",!r.up&&"when you got up"].filter(Boolean);
+  $("msg").textContent=sel.saved?"Already saved to your diary. Saving again replaces that row.":miss.length?"Fill in "+miss.join(" and ")+", since there was no tap for it.":"";
+  $("copybox").hidden=true;$("copy").hidden=true;confirmOverwrite=false;$("save").textContent="Show diary row";
+}
+function closeReview(){$("review").hidden=true;$("night").hidden=false;$("toReview").hidden=false;renderNight();undim()}
+$("toReview").onclick=()=>openReview();
+$("back").onclick=closeReview;
+
+function renderList(){
+  const done=N.filter(x=>x.ev.length);
+  $("empty").hidden=done.length>0;
+  $("list").innerHTML=done.slice(0,10).map(x=>{
+    const state=x.saved?"Saved":(x.ev.some(e=>e.k==="up")||x.closed)?"Not saved yet":"In progress";
+    return `<li><div>${nice(x.night)}<br><span>${state}</span></div><button type="button" data-n="${x.night}">Review</button></li>`}).join("");
+}
+$("list").onclick=e=>{const b=e.target.closest("button");if(b)openReview(b.dataset.n)};
+
+function readForm(){
+  return{bed:$("f_bed").value,wake:$("f_wake").value,up:$("f_up").value,awake:Math.max(0,+$("f_awake").value||0),
+    bath:Math.max(0,+$("f_bath").value||0),caf:$("f_caf").value,notes:$("f_notes").value.trim(),lat};
+}
+
+function parse(r){let p=r&&r.payload!==undefined?r.payload:r;if(typeof p==="string"){try{p=JSON.parse(p)}catch{}}return p||{}}
+async function docs(tool,payload,mcp){
+  return parse(await mcp.callTool("Claude Docs",tool,{ref:{object:"node",id:NODE},container:{kind:"project",id:SHEET},engine:"workbook",payload}));
+}
+
+function fallback(r,why){
+  $("msg").textContent=why+" Copy this into the Diary tab of your sleep tracker:";
+  const lines=[["Night of",nice(sel.night)],["Into bed",to12(r.bed)],["Minutes to fall asleep",r.lat],["Minutes awake in the night",r.awake],["Woke for good",to12(r.wake)],["Out of bed",to12(r.up)],["Bathroom trips",r.bath],["Last caffeine",to12(r.caf)||"-"],["Notes",r.notes||"-"]];
+  $("copybox").textContent=lines.map(l=>l[0]+": "+(l[1]??"-")).join("\n");
+  $("copybox").hidden=false;$("copy").hidden=false;
+}
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText($("copybox").textContent);$("copy").textContent="Copied"}catch{$("copy").textContent="Select the text above to copy"}};
+
+$("save").onclick=async()=>{
+  if(!sel)return;
+  const r=readForm();sel.review=r;
+  if(!r.bed||!r.wake||!r.up){$("msg").textContent="Into bed, woke for good and out of bed are needed.";return}
+  sel.closed=true;                       // reviewing a night finishes it
+  try{await put(sel)}catch{}
+  const row=2+Math.round((pdate(sel.night)-pdate(START))/864e5);
+  if(row<2||row>LAST_ROW){fallback(r,"This night is outside your diary's dates.");return}
+  const mcp=window.claude?await window.claude.use("mcp").catch(()=>null):null;
+  if(!mcp){fallback(r,"Saved on this phone.");return}
+  $("save").disabled=true;$("msg").textContent="Saving…";
+  try{
+    let p=await docs("read",{kind:"readSheets"},mcp);
+    let rev=(p.value||p).revision;
+    const cells=await docs("read",{kind:"readCells",sheet:"Diary",range:"B"+row+":H"+row},mcp);
+    const has=((cells.value||cells).range)!=null;
+    if(has&&!sel.saved&&!confirmOverwrite){
+      confirmOverwrite=true;$("save").disabled=false;$("save").textContent="Replace what's there";
+      $("msg").textContent="The diary already has entries for "+nice(sel.night)+". Tap again to replace them.";return;
+    }
+    const edits=[{kind:"writeCells",sheet:"Diary",topLeft:"B"+row,rows:[[to12(r.bed),r.lat,r.awake,to12(r.wake),to12(r.up),r.bath,to12(r.caf)]]},
+                 {kind:"writeCells",sheet:"Diary",topLeft:"L"+row,rows:[[r.notes||null]]}];
+    for(let i=0;i<2;i++){
+      try{await docs("update",{kind:"applyEdits",base:rev,edits},mcp);break}
+      catch(e){if(i)throw e;p=await docs("read",{kind:"readSheets"},mcp);rev=(p.value||p).revision}
+    }
+    sel.saved=true;await put(sel).catch(()=>{});
+    $("msg").textContent="Saved to your diary for "+nice(sel.night)+".";$("save").textContent="Save to sleep diary";
+    renderList();
+  }catch(e){fallback(r,"Couldn't reach your diary just now.")}
+  $("save").disabled=false;confirmOverwrite=false;
+};
+
+async function start(){
+  const timer=setTimeout(()=>{if($("status").textContent==="Loading…"){N=lsGet();renderNight()}},10000);
+  try{db=window.claude?await window.claude.use("db"):null}catch{db=null}
+  try{N=await loadAll()}catch{N=lsGet()}
+  clearTimeout(timer);
+  renderNight();undim();
+}
+start();
+}
+
+</script>
+</body>
+</html>
