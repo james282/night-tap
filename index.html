@@ -14,6 +14,7 @@
 <style>
 :root{color-scheme:dark;--bg:#0f0809;--panel:#1d0f11;--line:#3a1d20;--ink:#c99490;--dim:#8a5d5a;--acc:#e0584d;--accink:#1a0607}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top,0) max(16px,env(safe-area-inset-right,0)) env(safe-area-inset-bottom,0) max(16px,env(safe-area-inset-left,0))}
 h1{font-size:22px;font-weight:800;margin:0;letter-spacing:.01em}
@@ -41,9 +42,11 @@ header button{min-height:44px;font-size:15px;color:var(--dim)}
 .small{background:none;border:0;color:var(--dim);font-size:15px;text-decoration:underline;min-height:44px}
 #outBtn.nudge{border-color:#6b3a2c;color:#e8b48a}
 #night,header{transition:opacity 1.2s}
+#wakeNote{text-align:center;font-size:14px;color:var(--dim);margin:0}
+html:has(body.dim),body.dim{background:#000}
 body.dim header{opacity:.08}
 body.dim #night>*{opacity:.18}
-body.dim #night>#main{opacity:.45}
+body.dim #night>#main{opacity:.3}
 </style>
 <main id="app">
 <header><h1>Night tap log</h1><button id="toReview" type="button">Morning review</button></header>
@@ -57,6 +60,7 @@ body.dim #night>#main{opacity:.45}
   </div>
   <button id="outBtn" type="button" hidden>Getting up for a while</button>
   <p id="toast" aria-live="polite"></p>
+  <p id="wakeNote" hidden></p>
   <button id="forgot" class="small" type="button" hidden>Awake, but forgot to tap at bedtime</button>
   <button id="undo" class="small" type="button" hidden>Undo last tap</button>
 </section>
@@ -75,8 +79,16 @@ label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--dim)
 ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 li{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:8px}
 li span{color:var(--dim);font-size:15px}
+#tlist li{flex-direction:column;align-items:stretch}
+.taps{display:flex;flex-wrap:wrap;gap:6px}
+.taps button{min-height:36px;padding:4px 10px;font-size:14px;border-radius:12px}
 </style>
 <section id="review" hidden>
+  <div class="card" id="tl" hidden>
+    <h2>Your night, tap by tap</h2>
+    <ul id="tlist"></ul>
+    <p class="hint">"Assumed" means no more taps came, so the app took you as back asleep 10 minutes after the last one. Remove any tap that was a mistake.</p>
+  </div>
   <div class="card" id="form" hidden>
     <h2 id="rtitle"></h2>
     <p class="hint">Filled in from your taps. Adjust anything that looks off, then save.</p>
@@ -144,21 +156,22 @@ async function del(n){
 // stays open until 10 min after its last tap, or while out of bed.
 function walk(n,now){
   const ev=[...n.ev].sort((a,b)=>a.t-b.t);
-  let bed=null,up=null,ep=null,awake=0,wokeFG=null,baths=n.bath||0,wakes=0;
+  let bed=null,up=null,ep=null,awake=0,wokeFG=null,baths=n.bath||0,wakes=0;const eps=[];
   const open=(e,t)=>ep&&(ep.out||t<=ep.last+WIN);
-  const close=t=>{if(ep){awake+=Math.max(0,(t??(ep.last+WIN))-ep.start);ep=null}};
+  const close=t=>{if(ep){ep.end=t??(ep.last+WIN);ep.auto=t==null&&!ep.out;awake+=Math.max(0,ep.end-ep.start);ep=null}};
   for(const e of ev){
     if(e.k==="bed"){if(bed==null)bed=e.t;continue}
-    if(e.k==="up"){up=e.t;if(open(ep,e.t)){wokeFG=ep.start;ep=null;wakes--}else{close();wokeFG=e.t}continue}
+    if(e.k==="up"){up=e.t;if(open(ep,e.t)){ep.end=e.t;ep.final=true;wokeFG=ep.start;ep=null;wakes--}else{close();wokeFG=e.t}continue}
     if(e.k==="back"){close(e.t);continue}                       // older taps
     if(e.k==="bath")baths++;
-    if(open(ep,e.t))ep.last=e.t;else{close();ep={start:e.t,last:e.t,out:false};wakes++}
+    if(open(ep,e.t))ep.last=e.t;else{close();ep={start:e.t,last:e.t,out:false,taps:[]};eps.push(ep);wakes++}
+    ep.taps.push(e);
     if(e.k==="out")ep.out=true;
     if(e.k==="in")ep.out=false;
   }
   const state=up?"done":!ep?"asleep":ep.out?"out":(now<=ep.last+WIN?"awake":"asleep");
   if(!up&&ep&&state==="asleep")close();
-  return{bed,up,awake:Math.round(awake/6e4),wokeFG,baths,wakes:Math.max(0,wakes),state,ep,last:ev.length?ev[ev.length-1]:null};
+  return{bed,up,awake:Math.round(awake/6e4),wokeFG,baths,wakes:Math.max(0,wakes),eps,state,ep,last:ev.length?ev[ev.length-1]:null};
 }
 
 // a night stays open until it's finished or 2 pm the next day
@@ -170,14 +183,33 @@ function findCurrent(){
 function toast(t){const el=$("toast");el.textContent=t;el.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(()=>el.classList.remove("on"),2200)}
 function buzz(){try{navigator.vibrate&&navigator.vibrate(25)}catch{}}
 
+// keep the screen awake overnight, so a tap lands in the app without unlocking
+let wl=null,wantWake=false,wakeOk=null;
+async function keepAwake(on){
+  wantWake=on;
+  try{
+    if(on){if(!wl&&"wakeLock" in navigator&&document.visibilityState==="visible"){wl=await navigator.wakeLock.request("screen");wakeOk=true;wl.addEventListener("release",()=>{wl=null})}
+      else if(!("wakeLock" in navigator))wakeOk=false}
+    else if(wl){await wl.release();wl=null}
+  }catch{wl=null;wakeOk=false}
+  noteWake();
+}
+function noteWake(){
+  const el=$("wakeNote");if(!el)return;
+  if(!wantWake){el.hidden=true;return}
+  el.hidden=false;
+  el.textContent=wakeOk===false?"This phone won't let the screen stay on, so it will lock as usual. Unlock before you tap.":"Screen stays on and goes black, so you can tap without unlocking. Keep your phone plugged in.";
+}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&wantWake)keepAwake(true)});
 // dim everything a few seconds after the last touch; a touch on the
 // big button still logs straight away, it never needs a wake-up tap
 let dimT;
-function undim(){document.body.classList.remove("dim");clearTimeout(dimT);if(!$("night").hidden)dimT=setTimeout(()=>document.body.classList.add("dim"),6000)}
+function undim(){if(wantWake&&!wl)keepAwake(true);document.body.classList.remove("dim");clearTimeout(dimT);if(!$("night").hidden)dimT=setTimeout(()=>document.body.classList.add("dim"),6000)}
 document.addEventListener("pointerdown",undim,{capture:true});
 
 function renderNight(){
   cur=findCurrent();
+  if(!!cur!==wantWake)keepAwake(!!cur);
   const m=$("main"),st=$("status");
   m.hidden=false;
   if(!cur){
@@ -249,6 +281,36 @@ const LATS=[5,15,30,45,60];
 function renderLat(){$("lat").innerHTML=LATS.map(v=>`<button type="button" data-v="${v}" aria-pressed="${v===lat}">${v===60?"60+":v} min</button>`).join("")}
 $("lat").onclick=e=>{const b=e.target.closest("button");if(!b)return;lat=+b.dataset.v;renderLat()};
 
+const tf=t=>new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+const KL={bed:"lights out",wake:"awake",bath:"bathroom",out:"got up",in:"back in bed",up:"up for the day",back:"back to sleep"};
+function renderTimeline(){
+  const n=sel;if(!n||!n.ev.length){$("tl").hidden=true;return}
+  $("tl").hidden=false;
+  const w=walk(n,Date.now()),ev=[...n.ev].sort((a,b)=>a.t-b.t);
+  const chip=e=>`<button type="button" data-t="${e.t}" data-k="${e.k}" aria-label="Remove ${KL[e.k]} tap at ${tf(e.t)}">${tf(e.t)} ${KL[e.k]} ✕</button>`;
+  const items=[];
+  const bed=ev.find(e=>e.k==="bed");
+  if(bed)items.push({t:bed.t,html:`<div>Lights out ${tf(bed.t)}</div><div class="taps">${chip(bed)}</div>`});
+  w.eps.forEach((p,i)=>{
+    const end=p.final?"got up "+tf(p.end):p.end==null?"still going":tf(p.end)+(p.auto?" (assumed)":"");
+    const mins=p.end!=null?Math.round((p.end-p.start)/6e4)+" min":"";
+    const tag=p.final?"Woke for good":"Waking "+(i+1);
+    items.push({t:p.start,html:`<div>${tag}: ${tf(p.start)} – ${end}${mins&&!p.final?" · "+mins:""}${p.taps.some(e=>e.k==="bath")?" · bathroom":""}${p.taps.some(e=>e.k==="out")?" · got out of bed":""}</div><div class="taps">${p.taps.map(chip).join("")}</div>`});
+  });
+  const up=ev.find(e=>e.k==="up");
+  if(up&&!w.eps.some(p=>p.final))items.push({t:up.t,html:`<div>Up for the day ${tf(up.t)}</div><div class="taps">${chip(up)}</div>`});
+  else if(up)items.push({t:up.t+1,html:`<div class="taps">${chip(up)}</div>`});
+  $("tlist").innerHTML=items.sort((a,b)=>a.t-b.t).map(x=>`<li>${x.html}</li>`).join("");
+}
+$("tlist").onclick=async e=>{
+  const b=e.target.closest("button");if(!b||!sel)return;
+  const t=+b.dataset.t,k=b.dataset.k,i=sel.ev.findIndex(x=>x.t===t&&x.k===k);
+  if(i<0)return;
+  if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Tap again to remove";return}
+  sel.ev.splice(i,1);delete sel.review;
+  try{await put(sel)}catch{}
+  openReview(sel.night);
+};
 function openReview(night){
   document.body.classList.remove("dim");clearTimeout(dimT);
   $("night").hidden=true;$("review").hidden=false;$("toReview").hidden=true;
@@ -256,12 +318,12 @@ function openReview(night){
   const fin=x=>x.ev.some(e=>e.k==="up")||x.closed;
   const n=night?N.find(x=>x.night===night):N.find(x=>x.ev.length&&!x.saved&&x!==findCurrent())||N.find(x=>!x.saved&&x.ev.length)||N.find(fin);
   sel=n||null;$("form").hidden=!sel;
-  if(!sel)return;
+  if(!sel){$("tl").hidden=true;return}
   const r=sel.review||derive(sel);
   $("rtitle").textContent="Night of "+nice(sel.night);
   $("f_bed").value=r.bed||"";$("f_wake").value=r.wake||"";$("f_up").value=r.up||"";
   $("f_awake").value=r.awake??0;$("f_wakes").value=r.wakes??derive(sel).wakes;$("f_bath").value=r.bath??0;$("f_caf").value=r.caf||"";$("f_notes").value=r.notes||"";
-  lat=r.lat??15;renderLat();
+  lat=r.lat??15;renderLat();renderTimeline();
   const miss=[!r.bed&&"bedtime",!r.up&&"when you got up"].filter(Boolean);
   $("msg").textContent=sel.saved?"Already saved to your diary. Saving again replaces that row.":miss.length?"Fill in "+miss.join(" and ")+", since there was no tap for it.":"";
   $("copybox").hidden=true;$("copy").hidden=true;confirmOverwrite=false;$("save").textContent="Show diary row";
